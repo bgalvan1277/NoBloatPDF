@@ -25121,6 +25121,183 @@ class SignatureExtractor {
       areContours: true
     });
   }
+  // nobloat: date line under a signature. Composes the signature, a thin rule,
+  // and one line of text into a single set of filled contours, so the result
+  // moves, resizes, copies, prints, and saves as one signature. Returns the
+  // same shape as processDrawnLines plus the block's height in page units, or
+  // null when there is nothing to compose. Re-apply on pdf.js upgrades.
+  static #curvesBbox(curves) {
+    let x0 = Infinity,
+      y0 = Infinity,
+      x1 = -Infinity,
+      y1 = -Infinity;
+    for (const points of curves) {
+      for (let i = 0, ii = points.length; i < ii; i += 2) {
+        x0 = Math.min(x0, points[i]);
+        x1 = Math.max(x1, points[i]);
+        y0 = Math.min(y0, points[i + 1]);
+        y1 = Math.max(y1, points[i + 1]);
+      }
+    }
+    return [x0, y0, x1, y1];
+  }
+  // Drops points closer than `tolerance` pixels to the line between their kept
+  // neighbours. The stock #douglasPeucker is tuned for handwriting and eats
+  // the corners of printed letters.
+  static #simplify(points, tolerance) {
+    const last = points.length / 2 - 1;
+    const keep = new Uint8Array(last + 1);
+    keep[0] = keep[last] = 1;
+    const stack = [[0, last]];
+    while (stack.length) {
+      const [a, b] = stack.pop();
+      const ax = points[2 * a];
+      const ay = points[2 * a + 1];
+      const dx = points[2 * b] - ax;
+      const dy = points[2 * b + 1] - ay;
+      const len2 = dx * dx + dy * dy;
+      let max = tolerance;
+      let index = -1;
+      for (let i = a + 1; i < b; i++) {
+        const px = points[2 * i] - ax;
+        const py = points[2 * i + 1] - ay;
+        const t = len2 ? Math.max(0, Math.min(1, (px * dx + py * dy) / len2)) : 0;
+        const d = Math.hypot(px - t * dx, py - t * dy);
+        if (d > max) {
+          max = d;
+          index = i;
+        }
+      }
+      if (index !== -1) {
+        keep[index] = 1;
+        stack.push([a, index], [index, b]);
+      }
+    }
+    return points.filter((_, i) => keep[i >> 1]);
+  }
+  // Outlines are drawn smoothed through the midpoints between points; a point
+  // that appears twice in a row is a sharp corner joined by straight lines.
+  static #sharpen(points) {
+    const out = [];
+    for (let i = 0, ii = points.length; i < ii; i += 2) {
+      out.push(points[i], points[i + 1], points[i], points[i + 1]);
+    }
+    return out;
+  }
+  static #drawToContours(width, height, sharp, draw) {
+    const ctx = new OffscreenCanvas(width, height).getContext("2d", {
+      willReadFrequently: true
+    });
+    ctx.fillStyle = "white";
+    ctx.fillRect(0, 0, width, height);
+    ctx.fillStyle = ctx.strokeStyle = "black";
+    ctx.lineCap = ctx.lineJoin = "round";
+    draw(ctx);
+    const buf = this.#toUint8(ctx.getImageData(0, 0, width, height).data);
+    return this.#findContours(buf, width, height, 128).map(({
+      points
+    }) => this.#simplify(points, 0.75)).filter(points => points.length >= 8).map(points => sharp ? this.#sharpen(points) : points);
+  }
+  static #strokesToContours(curves, strokeWidth) {
+    const [x0, y0, x1, y1] = this.#curvesBbox(curves);
+    const pad = strokeWidth;
+    const k = 1600 / Math.max(x1 - x0 + 2 * pad, y1 - y0 + 2 * pad);
+    const margin = 4;
+    const width = Math.ceil((x1 - x0 + 2 * pad) * k) + 2 * margin;
+    const height = Math.ceil((y1 - y0 + 2 * pad) * k) + 2 * margin;
+    const contours = this.#drawToContours(width, height, false, ctx => {
+      const X = x => (x - x0 + pad) * k + margin;
+      const Y = y => (y - y0 + pad) * k + margin;
+      // Contours run through pixel centers, half a pixel inside the edge.
+      ctx.lineWidth = Math.max(strokeWidth * k, 2) + 1;
+      for (const points of curves) {
+        let [px, py, qx, qy] = points;
+        ctx.beginPath();
+        ctx.moveTo(X(px), Y(py));
+        if (points.length <= 4) {
+          ctx.lineTo(X(qx ?? px), Y(qy ?? py));
+        }
+        for (let i = 4, ii = points.length; i < ii; i += 2) {
+          const x = points[i];
+          const y = points[i + 1];
+          const [ax, ay, bx, by, ex, ey] = Outline.createBezierPoints(px, py, qx, qy, x, y);
+          ctx.bezierCurveTo(X(ax), Y(ay), X(bx), Y(by), X(ex), Y(ey));
+          [px, py, qx, qy] = [qx, qy, x, y];
+        }
+        ctx.stroke();
+      }
+    });
+    return contours.map(points => points.map((v, i) => (v - margin) / k - pad + (i % 2 ? y0 : x0)));
+  }
+  static addTextLine(data, text, heightInPage, pageWidth, pageHeight, rotation, innerMargin) {
+    const [viewWidth, viewHeight] = rotation % 180 === 0 ? [pageWidth, pageHeight] : [pageHeight, pageWidth];
+    // Outlines are built as if they filled the page, then shrunk; this is the
+    // editor's inner margin expressed in the units of such a drawing.
+    const marginFor = (width, height) => innerMargin / Math.min(viewWidth / width, viewHeight / height);
+    let curves = data.newCurves;
+    let [x0, y0, x1, y1] = this.#curvesBbox(curves);
+    // Same size the signature would have on its own.
+    const sigMargin = 2 * marginFor(data.width, data.height);
+    const scale = Math.min(heightInPage / (y1 - y0 + sigMargin), 0.9 * viewWidth / (x1 - x0 + sigMargin));
+    if (!data.areContours) {
+      curves = this.#strokesToContours(curves, Number(data.thickness || 1) / scale);
+      if (!curves.length) {
+        return null;
+      }
+      [x0, y0, x1, y1] = this.#curvesBbox(curves);
+    }
+    const EM = 256;
+    const font = `${EM}px "Segoe UI", "Helvetica Neue", Arial, sans-serif`;
+    const measure = new OffscreenCanvas(1, 1).getContext("2d");
+    measure.font = font;
+    const textCurves = this.#drawToContours(Math.ceil(measure.measureText(text).width) + EM, 2 * EM, true, ctx => {
+      ctx.font = font;
+      ctx.fillText(text, EM / 2, 1.4 * EM);
+      ctx.strokeText(text, EM / 2, 1.4 * EM);
+    });
+    if (!textCurves.length) {
+      return null;
+    }
+    const [tx0, ty0, tx1, ty1] = this.#curvesBbox(textCurves);
+    const signatureWidth = (x1 - x0) * scale;
+    const signatureHeight = (y1 - y0) * scale;
+    const emWidth = (tx1 - tx0) / EM;
+    // About 80% of the signature's width, but never too small to read and
+    // never so large that it competes with the signature.
+    const fontSize = Math.max(7, Math.min(0.8 * signatureWidth / emWidth, 0.4 * signatureHeight));
+    const blockWidth = Math.max(signatureWidth, emWidth * fontSize);
+    const gap = 0.35 * fontSize;
+    const rule = Math.max(0.5, 0.06 * fontSize);
+    const ruleTop = signatureHeight + gap;
+    const textTop = ruleTop + rule + gap;
+    const blockHeight = textTop + (ty1 - ty0) / EM * fontSize;
+    // Blank border inside the drawing, so the inner margin is not cut off.
+    const pad = 0.05 * Math.max(blockWidth, blockHeight);
+    const place = (list, ox, oy, k, dy) => list.map(points => Array.from(points, (v, i) => i % 2 ? (v - oy) * k + dy + pad : (v - ox) * k + pad));
+    const ruleCurve = this.#sharpen([0, 0, blockWidth, 0, blockWidth, rule, 0, rule, 0, 0]);
+    const newCurves = [...place(curves, x0, y0, scale, 0), ...place([ruleCurve], 0, 0, 1, ruleTop), ...place(textCurves, tx0, ty0, fontSize / EM, textTop)];
+    const width = blockWidth + 2 * pad;
+    const height = blockHeight + 2 * pad;
+    const composed = this.processDrawnLines({
+      lines: {
+        curves: newCurves.map(points => ({
+          points
+        })),
+        width,
+        height
+      },
+      pageWidth,
+      pageHeight,
+      rotation,
+      innerMargin,
+      mustSmooth: false,
+      areContours: true
+    });
+    return composed && {
+      data: composed,
+      heightInPage: blockHeight + 2 * marginFor(width, height)
+    };
+  }
   static process(bitmap, pageWidth, pageHeight, rotation, innerMargin) {
     const [uint8Buf, width, height] = this.#getGrayPixels(bitmap);
     const [buffer, histogram] = this.#bilateralFilter(uint8Buf, width, height, Math.hypot(width, height) * this.#PARAMETERS.sigmaSFactor, this.#PARAMETERS.sigmaR, this.#PARAMETERS.kernelSize);
@@ -25560,6 +25737,26 @@ class SignatureEditor extends DrawingEditor {
       x: savedX,
       y: savedY
     } = this;
+    // nobloat: optional date and time line (text comes from nobloat.js). The
+    // saved signature is untouched, so every placement gets its own time.
+    const stampText = globalThis.nobloatSignatureStamp?.text();
+    if (stampText) {
+      const {
+        rawDims: {
+          pageWidth,
+          pageHeight: rawPageHeight
+        },
+        rotation
+      } = this.parent.viewport;
+      const stamped = SignatureExtractor.addTextLine(data, stampText, heightInPage, pageWidth, rawPageHeight, rotation, SignatureEditor._INNER_MARGIN);
+      if (stamped) {
+        ({
+          data,
+          heightInPage
+        } = stamped);
+        description = description ? `${description}, ${stampText}` : stampText;
+      }
+    }
     const {
       outline
     } = this.#signatureData = data;

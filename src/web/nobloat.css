@@ -9,6 +9,12 @@
   --nb-primary-dark: #10007a;
   --nb-secondary: #80b4f6;
 
+  /* Header strip (menus and tabs): background, text, and its faded states. */
+  --nb-bar-bg: var(--nb-primary-dark);
+  --nb-bar-fg: #fff;
+  --nb-bar-fg-soft: rgb(255 255 255 / 0.75);
+  --nb-bar-tint: rgb(255 255 255 / 0.15);
+
   /* Toolbar ~20% larger than stock (32px/16px): easier to see and click.
      Everything downstream (buttons, findbar, sidebar offset) derives from
      these two pdf.js variables. */
@@ -39,9 +45,12 @@
 /* Floating panels live inside #toolbarViewer in the DOM — give them back the
    stock values so the brand bar doesn't bleed into them. #findbar paints its
    own background from --toolbar-bg-color (viewer.css), so the toolbar bg/border
-   vars must be reset here too, not just the text vars. */
+   vars must be reset here too, not just the text vars. Neutral Colors uses the
+   same stock values for the whole toolbar. */
 #findbar,
 #secondaryToolbar,
+:root.nb-neutral,
+:root.nb-neutral #toolbarViewer,
 #toolbarViewer :is(.doorHanger, .doorHangerRight, .editorParamsToolbar, .menu) {
   --toolbar-bg-color: light-dark(rgb(249 249 250), rgb(56 56 61));
   --toolbar-border-color: light-dark(rgb(184 184 184), rgb(12 12 13));
@@ -59,6 +68,59 @@
   --dropdown-btn-bg-color: light-dark(rgb(215 215 219), rgb(74 74 79));
 }
 
+/* Tools > Neutral Colors: quiet grays that follow the light or dark system
+   theme, for people who find the indigo strong. Controls that carry white text
+   (buttons, menu highlights) get a slate dark enough to read it on. */
+:root.nb-neutral {
+  --nb-primary: #565a66;
+  --nb-primary-dark: #454852;
+  --nb-secondary: #b9bfcc;
+  --nb-bar-bg: light-dark(rgb(233 233 237), rgb(40 40 44));
+  --nb-bar-fg: light-dark(rgb(12 12 13), rgb(249 249 250));
+  --nb-bar-fg-soft: light-dark(rgb(12 12 13 / 0.75), rgb(249 249 250 / 0.75));
+  --nb-bar-tint: light-dark(rgb(0 0 0 / 0.09), rgb(255 255 255 / 0.13));
+  --progressBar-bg-color: rgb(120 125 140 / 0.25);
+}
+
+/* The About box is the brand's own page and keeps its colors. */
+:root.nb-neutral #nbAboutDialog {
+  --nb-primary: #1800ad;
+  --nb-primary-dark: #10007a;
+  --nb-secondary: #80b4f6;
+}
+
+/* --- Full screen ------------------------------------------------------------
+   The two bars leave the layout and wait above the top edge; nobloat.js adds
+   .nb-bars-peek to slide them down over the page, or .nb-bars-pinned to put
+   them back in their normal place while something needs them. */
+.nb-fullscreen:not(.nb-bars-pinned) #nobloatMenuBar {
+  position: fixed;
+  inset: 0 0 auto;
+  height: 36px;
+  transform: translateY(-90px);
+  transition: transform 0.15s ease;
+}
+
+.nb-fullscreen:not(.nb-bars-pinned) #mainContainer > .toolbar {
+  position: absolute;
+  inset: 0 0 auto;
+  transform: translateY(-54px);
+  transition: transform 0.15s ease;
+}
+
+.nb-fullscreen.nb-bars-peek #nobloatMenuBar {
+  transform: none;
+}
+
+.nb-fullscreen.nb-bars-peek #mainContainer > .toolbar {
+  transform: translateY(36px);
+  box-shadow: 0 2px 10px rgb(0 0 0 / 0.35);
+}
+
+.nb-fullscreen:not(.nb-bars-pinned) #viewerContainer {
+  top: 0;
+}
+
 /* --- Header strip (File / Tools / About + tabs) ----------------------------
    Single top row injected by nobloat.js as the first body child: menu
    buttons on the left, the tab strip (#nobloatTabBar) filling the rest. */
@@ -67,7 +129,7 @@
   display: flex;
   align-items: stretch;
   padding: 0 6px 0 4px;
-  background: var(--nb-primary-dark);
+  background: var(--nb-bar-bg);
   font: 13px system-ui, sans-serif;
   user-select: none;
   /* Popups must paint over the toolbar/viewer stacking contexts below. */
@@ -85,7 +147,8 @@
   border: 0;
   border-radius: 4px;
   background: transparent;
-  color: rgb(255 255 255 / 0.85);
+  color: var(--nb-bar-fg);
+  opacity: 0.85;
   padding: 5px 10px;
   font: inherit;
   cursor: default;
@@ -93,8 +156,8 @@
 
 .nb-menu-btn:hover,
 .nb-menu.nb-open .nb-menu-btn {
-  background: rgb(255 255 255 / 0.15);
-  color: #fff;
+  background: var(--nb-bar-tint);
+  opacity: 1;
 }
 
 .nb-menu-popup {
@@ -246,7 +309,7 @@ body[data-pdfjsprinting] {
   max-width: 220px;
   padding: 0 6px 0 12px;
   border-radius: 6px 6px 0 0;
-  color: rgb(255 255 255 / 0.75);
+  color: var(--nb-bar-fg-soft);
   background: transparent;
   font: 12px system-ui, sans-serif;
   cursor: default;
@@ -256,13 +319,13 @@ body[data-pdfjsprinting] {
 }
 
 .nb-tab:hover {
-  background: rgb(255 255 255 / 0.08);
+  background: color-mix(in srgb, var(--nb-bar-fg) 8%, transparent);
 }
 
 .nb-tab.nb-active {
   /* Matches the toolbar below so the active tab reads as attached to it. */
-  background: var(--nb-primary);
-  color: #fff;
+  background: var(--toolbar-bg-color);
+  color: var(--nb-bar-fg);
 }
 
 .nb-tab-name {
@@ -287,7 +350,7 @@ body[data-pdfjsprinting] {
 }
 
 .nb-tab-close:hover {
-  background: rgb(255 255 255 / 0.25);
+  background: color-mix(in srgb, var(--nb-bar-fg) 25%, transparent);
 }
 
 .nb-tab-add {
@@ -302,13 +365,13 @@ body[data-pdfjsprinting] {
   line-height: 1;
   padding: 0;
   background: transparent;
-  color: rgb(255 255 255 / 0.75);
+  color: var(--nb-bar-fg-soft);
   cursor: pointer;
 }
 
 .nb-tab-add:hover {
-  background: rgb(255 255 255 / 0.15);
-  color: #fff;
+  background: var(--nb-bar-tint);
+  color: var(--nb-bar-fg);
 }
 
 /* Unsaved bookmark changes: dot after the tab name. */
@@ -633,7 +696,7 @@ body[data-pdfjsprinting] {
   border-radius: 6px;
   background: rgb(20 20 25 / 0.92);
   color: #fff;
-  font-size: 13px;
+  font: 13px system-ui, sans-serif;
   z-index: 10000;
   opacity: 0;
   pointer-events: none;
@@ -1128,7 +1191,7 @@ body[data-pdfjsprinting] {
   align-items: center;
   justify-content: center;
   pointer-events: none;
-  background: rgb(24 0 173 / 0.1);
+  background: color-mix(in srgb, var(--nb-primary) 10%, transparent);
   outline: 3px dashed var(--nb-primary);
   outline-offset: -12px;
   font-size: 22px;
@@ -1185,4 +1248,33 @@ body[data-pdfjsprinting] {
 
 .nb-modal-footer button.nb-btn-quiet:hover {
   background: light-dark(rgb(0 0 0 / 0.06), rgb(255 255 255 / 0.08));
+}
+
+/* --- Signature date and time ------------------------------------------------
+   Checkbox row under "Add new signature" in the signature dropdown. Colors
+   come from the dropdown's own (stock) variables, which follow the theme. */
+#nobloatSignatureStamp {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 12px 6px;
+  border-top: 1px solid var(--field-border-color);
+  color: var(--main-color);
+  font: menu;
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+#nobloatSignatureStamp input {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  margin: 2px 0 0;
+  accent-color: var(--button-primary-bg-color);
+}
+
+#nobloatSignatureStamp small {
+  display: block;
+  font-size: 11.5px;
+  opacity: 0.7;
 }

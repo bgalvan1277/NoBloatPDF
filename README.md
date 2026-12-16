@@ -23,8 +23,9 @@ small, instant, quiet, and free forever. The longer version is on the
 - Delete, reorder, and export pages from the Pages panel, with undo
 - Combines PDFs and images (PNG, JPEG, TIFF, GIF, BMP, WebP) into one new PDF, in the order you arrange them
   (also from the command line: `no-bloat-pdf --combine out.pdf a.pdf b.png c.tif`)
-- Highlighting, text notes, freehand drawing, stamps, and signatures
+- Highlighting, text notes, freehand drawing, stamps, and signatures, with an optional date and time line under the signature
 - Fills standard PDF forms and saves locally
+- Full screen reading (F11), and a Neutral Colors option that swaps the indigo for soft grays
 - High-resolution printing, dark mode, remembers your place in every file
 - Makes zero network calls. Works identically with the internet unplugged
 

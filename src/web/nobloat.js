@@ -80,6 +80,30 @@ document.addEventListener('webviewerloaded', () => {
 });
 
 // ---------------------------------------------------------------------------
+// Neutral colors
+//
+// Tools > Neutral Colors swaps the indigo bars for the plain grays of the
+// system theme. One switch, not a color picker. The rules live under
+// :root.nb-neutral in nobloat.css. Applied here, before the page first paints,
+// so a neutral window never flashes indigo.
+
+const NEUTRAL_COLORS_KEY = 'nobloat.neutralColors';
+
+function neutralColorsOn() {
+  return localStorage.getItem(NEUTRAL_COLORS_KEY) === '1';
+}
+
+function applyNeutralColors() {
+  document.documentElement.classList.toggle('nb-neutral', neutralColorsOn());
+}
+applyNeutralColors();
+
+function toggleNeutralColors() {
+  localStorage.setItem(NEUTRAL_COLORS_KEY, neutralColorsOn() ? '0' : '1');
+  applyNeutralColors();
+}
+
+// ---------------------------------------------------------------------------
 // Tabs
 
 const tabs = []; // { id, path, name }
@@ -131,6 +155,7 @@ function updateChrome() {
   const star = tab?.bookmarksDirty ? '* ' : '';
   setWindowTitle(tab ? `${star}${tab.name} — No Bloat PDF` : 'No Bloat PDF');
   document.getElementById('nobloatEmptyState')?.classList.toggle('hidden', tabs.length > 0);
+  syncFullScreenBars();
 }
 
 // Leaving a document (switching tabs, or reloading it from disk) throws away
@@ -519,6 +544,191 @@ function addBookmark() {
   markBookmarksDirty(tab);
   app.viewsManager?.switchView(SIDEBAR_VIEW_OUTLINE, true);
   renderMergedOutline().then(() => beginBookmarkRename(tab, tab.bookmarks.length - 1));
+}
+
+// ---------------------------------------------------------------------------
+// Full screen
+//
+// F11 or Tools > Full Screen: the window covers the screen and the two bars at
+// the top slide away, with scrolling, zoom, selection, and search all working
+// as usual. (pdf.js's Presentation Mode is a different thing: one page at a
+// time, like slides.) Touching the top edge brings the bars back over the
+// page. While something needs them for longer, such as the sidebar or an
+// annotation tool, they are pinned in their normal place instead, so they
+// never cover the top of the page being worked on.
+
+let fullScreen = false;
+let sidebarBeforeFullScreen = false;
+let barsPeek = false;
+
+const FULL_SCREEN_BARS = '#nobloatMenuBar, #mainContainer > .toolbar';
+
+function syncFullScreenBars() {
+  const { classList } = document.body;
+  classList.toggle('nb-fullscreen', fullScreen);
+  if (!fullScreen) {
+    classList.remove('nb-bars-pinned', 'nb-bars-peek');
+    return;
+  }
+  const pinned =
+    tabs.length === 0 ||
+    combineIsOpen() ||
+    !!document.querySelector('#outerContainer.viewsManagerOpen, #editorModeButtons .toggled');
+  const focused = document.activeElement;
+  const held =
+    !!document.querySelector('.nb-menu.nb-open, #findbar:not(.hidden)') ||
+    // Keyboard focus or a text field, not a button left focused by a click.
+    (!!focused?.closest(FULL_SCREEN_BARS) && focused.matches(':focus-visible'));
+  const wasPinned = classList.contains('nb-bars-pinned');
+  classList.toggle('nb-bars-pinned', pinned);
+  classList.toggle('nb-bars-peek', !pinned && (barsPeek || held));
+  // The page area changed size without the window doing so.
+  if (wasPinned !== pinned) window.dispatchEvent(new Event('resize'));
+}
+
+async function setFullScreen(on) {
+  if (on === fullScreen || (on && combineIsOpen())) return;
+  const views = window.PDFViewerApplication?.viewsManager;
+  fullScreen = on;
+  barsPeek = false;
+  if (on) {
+    sidebarBeforeFullScreen = !!views?.isOpen;
+    if (sidebarBeforeFullScreen) views.close();
+  }
+  syncFullScreenBars();
+  try {
+    await tauriWindow.getCurrentWindow().setFullscreen(on);
+  } catch (err) {
+    console.error('No Bloat PDF: full screen failed', err);
+    if (on) {
+      setFullScreen(false);
+      showToast('Full screen is not available on this computer.');
+      return;
+    }
+  }
+  if (!on && sidebarBeforeFullScreen) views?.open();
+  window.dispatchEvent(new Event('resize'));
+  if (on) showToast(`Press ${isMac ? 'Esc' : 'F11 or Esc'} to leave full screen. Move to the top edge for the toolbar.`);
+}
+
+// Esc leaves full screen only when nothing else is waiting for it.
+function escapeLeavesFullScreen(target) {
+  return (
+    fullScreen &&
+    !document.fullscreenElement &&
+    !document.querySelector(
+      'dialog[open], .nb-menu.nb-open, .nb-context-popup, #findbar:not(.hidden), #editorModeButtons .toggled'
+    ) &&
+    !target.closest?.('input, textarea, select, [contenteditable="true"]')
+  );
+}
+
+function initFullScreen() {
+  const onPointer = (ev) => {
+    if (!fullScreen) return;
+    const bars = [...document.querySelectorAll(FULL_SCREEN_BARS)];
+    const height = bars.reduce((sum, bar) => sum + bar.offsetHeight, 0);
+    // A finger cannot hit the two-pixel edge a mouse is stopped by.
+    const edge = ev.pointerType === 'mouse' ? 2 : 24;
+    if (ev.clientY <= edge) barsPeek = true;
+    else if (ev.clientY > height + 16 && !ev.target.closest?.(FULL_SCREEN_BARS)) {
+      barsPeek = false;
+      // A menu or toolbar button that was clicked earlier counts as keyboard
+      // focus after the next key press (Esc, say) and would hold the bars.
+      const focused = document.activeElement;
+      if (focused?.matches('button') && focused.closest(FULL_SCREEN_BARS)) focused.blur();
+    }
+    syncFullScreenBars();
+  };
+  window.addEventListener('pointermove', onPointer, { capture: true, passive: true });
+  window.addEventListener('pointerdown', onPointer, { capture: true, passive: true });
+  const later = () => fullScreen && requestAnimationFrame(syncFullScreenBars);
+  for (const type of ['pointerup', 'keyup', 'focusin', 'focusout', 'click']) {
+    window.addEventListener(type, later, { capture: true, passive: true });
+  }
+  new MutationObserver(later).observe(document.getElementById('outerContainer'), {
+    attributeFilter: ['class'],
+  });
+
+  // The system can end full screen without asking us (macOS window controls).
+  // Checked once things settle: macOS reports resizes during its animation.
+  let settle = null;
+  tauriWindow
+    .getCurrentWindow()
+    .onResized(() => {
+      clearTimeout(settle);
+      if (!fullScreen) return;
+      settle = setTimeout(async () => {
+        if (fullScreen && !(await tauriWindow.getCurrentWindow().isFullscreen())) setFullScreen(false);
+      }, 1500);
+    })
+    .catch(() => {});
+
+  (async () => {
+    const app = window.PDFViewerApplication;
+    await app.initializedPromise;
+    app.eventBus.on('annotationeditormodechanged', later);
+    // Ending a presentation also takes the window out of full screen.
+    app.eventBus.on('presentationmodechanged', ({ state }) => {
+      const NORMAL = 1;
+      if (fullScreen && state === NORMAL) tauriWindow.getCurrentWindow().setFullscreen(true).catch(() => {});
+    });
+  })();
+}
+
+// ---------------------------------------------------------------------------
+// Signature date and time
+//
+// A checkbox in the signature dropdown. While it is on, every signature that
+// gets placed carries a rule and a "Signed ..." line under it, as one object
+// with the signature (composed in pdf.mjs, SignatureExtractor.addTextLine).
+// The time is this computer's clock at the moment of placing. It is part of
+// the drawing, not a cryptographic timestamp, so the wording never claims to
+// be a digital signature.
+
+const SIGNATURE_STAMP_KEY = 'nobloat.signatureStamp';
+
+function signatureStampText() {
+  const when = new Intl.DateTimeFormat('en-US', {
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+    timeZoneName: 'short',
+  }).format(new Date());
+  // Some engines put a narrow no-break space before AM/PM.
+  return `Signed ${when.replace(/\s/g, ' ')}`;
+}
+
+window.nobloatSignatureStamp = {
+  text: () => (localStorage.getItem(SIGNATURE_STAMP_KEY) === '1' ? signatureStampText() : null),
+};
+
+function initSignatureStampOption() {
+  // After the Add button, never before it: pdf.js inserts saved signatures
+  // ahead of that button and clears everything in front of it on reload.
+  const addButton = document.getElementById('editorSignatureAddSignature');
+  if (!addButton) return;
+  const row = document.createElement('label');
+  row.id = 'nobloatSignatureStamp';
+  const box = document.createElement('input');
+  box.type = 'checkbox';
+  box.checked = localStorage.getItem(SIGNATURE_STAMP_KEY) === '1';
+  box.addEventListener('change', () => {
+    localStorage.setItem(SIGNATURE_STAMP_KEY, box.checked ? '1' : '0');
+  });
+  const label = document.createElement('span');
+  label.textContent = 'Add date and time below';
+  const sample = document.createElement('small');
+  label.append(sample);
+  const refreshSample = () => {
+    sample.textContent = signatureStampText();
+  };
+  refreshSample();
+  document.getElementById('editorSignatureButton')?.addEventListener('click', refreshSample);
+  row.append(box, label);
+  addButton.after(row);
 }
 
 // ---------------------------------------------------------------------------
@@ -1020,6 +1230,7 @@ function ensureCombineScreen() {
 }
 
 function openCombine() {
+  setFullScreen(false);
   const el = ensureCombineScreen();
   el.hidden = false;
   updateCombineStatus();
@@ -1712,7 +1923,7 @@ function fileMenuItems() {
 
 function toolsMenuItems() {
   const hasDoc = !!window.PDFViewerApplication?.pdfDocument;
-  return TOOLS_MENU.map((entry) => {
+  const items = TOOLS_MENU.map((entry) => {
     if (!entry) return { type: 'separator' };
     const [id, fallback] = entry;
     const btn = document.getElementById(id);
@@ -1723,6 +1934,21 @@ function toolsMenuItems() {
       action: () => btn?.click(),
     };
   });
+  items.unshift({
+    label: 'Full Screen',
+    shortcut: isMac ? '' : 'F11',
+    enabled: !combineIsOpen(),
+    checked: fullScreen,
+    action: () => setFullScreen(!fullScreen),
+  });
+  // Above Document Properties, which stays last.
+  items.splice(
+    -1,
+    0,
+    { label: 'Neutral Colors', checked: neutralColorsOn(), action: toggleNeutralColors },
+    { type: 'separator' }
+  );
+  return items;
 }
 
 function aboutMenuItems() {
@@ -2174,6 +2400,8 @@ window.addEventListener('DOMContentLoaded', () => {
   });
 
   initPageContextMenu();
+  initSignatureStampOption();
+  initFullScreen();
 
   // Warm start: Rust forwards paths from a second app instance.
   tauriEvent.listen('open-file', (e) => openPaths(e.payload));
@@ -2232,6 +2460,10 @@ window.addEventListener('DOMContentLoaded', () => {
         action = saveActiveTabAs;
       } else if (ev.ctrlKey && !ev.altKey && ev.key === 'Tab') {
         action = () => cycleTab(ev.shiftKey ? -1 : 1);
+      } else if (ev.key === 'F11' && !ev.repeat && !document.fullscreenElement) {
+        action = () => setFullScreen(!fullScreen);
+      } else if (ev.key === 'Escape' && escapeLeavesFullScreen(ev.target)) {
+        action = () => setFullScreen(false);
       }
       if (!action) return;
       ev.preventDefault();
