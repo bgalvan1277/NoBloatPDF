@@ -68,6 +68,46 @@
   --dropdown-btn-bg-color: light-dark(rgb(215 215 219), rgb(74 74 79));
 }
 
+/* The open zoom list is a floating panel too, but its rows take the toolbar's
+   white text, which cannot be read on the light theme's pale list. */
+#scaleSelect > option {
+  background: light-dark(rgb(249 249 250), rgb(56 56 61));
+  color: light-dark(rgb(12 12 13), rgb(249 249 250));
+}
+
+/* Hand tool button, next to the zoom controls (added by nobloat.js). */
+#nobloatHandTool::before {
+  -webkit-mask-image: var(--secondaryToolbarButton-handTool-icon);
+  mask-image: var(--secondaryToolbarButton-handTool-icon);
+}
+
+/* Narrow windows: make room for that button so Print is not pushed off the
+   edge. Below 560px pdf.js drops the zoom list, and the hand goes with it (H
+   and the Tools menu still work). */
+@media all and (max-width: 770px) {
+  #toolbarContainer #toolbarViewer .toolbarButtonSpacer {
+    width: 0;
+  }
+}
+
+@media all and (max-width: 745px) {
+  #scaleSelectContainer {
+    min-width: 92px;
+  }
+
+  #scaleSelect {
+    width: 92px;
+    padding-inline-end: 24px;
+    text-overflow: ellipsis;
+  }
+}
+
+@media all and (max-width: 560px) {
+  #nobloatHandTool {
+    display: none;
+  }
+}
+
 /* Tools > Neutral Colors: quiet grays that follow the light or dark system
    theme, for people who find the indigo strong. Controls that carry white text
    (buttons, menu highlights) get a slate dark enough to read it on. */

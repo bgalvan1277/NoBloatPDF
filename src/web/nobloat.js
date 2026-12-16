@@ -625,7 +625,8 @@ function escapeLeavesFullScreen(target) {
 
 function initFullScreen() {
   const onPointer = (ev) => {
-    if (!fullScreen) return;
+    // Dragging the page with the hand tool may run into the top edge.
+    if (!fullScreen || document.querySelector('.grab-to-pan-grabbing')) return;
     const bars = [...document.querySelectorAll(FULL_SCREEN_BARS)];
     const height = bars.reduce((sum, bar) => sum + bar.offsetHeight, 0);
     // A finger cannot hit the two-pixel edge a mouse is stopped by.
@@ -672,6 +673,52 @@ function initFullScreen() {
     app.eventBus.on('presentationmodechanged', ({ state }) => {
       const NORMAL = 1;
       if (fullScreen && state === NORMAL) tauriWindow.getCurrentWindow().setFullscreen(true).catch(() => {});
+    });
+  })();
+}
+
+// ---------------------------------------------------------------------------
+// Hand tool button
+//
+// pdf.js has a hand tool (hold the mouse button and drag to move the page),
+// but only as a menu entry. This puts it next to the zoom controls, where
+// people look for it. Text selection stays the default tool.
+
+function initHandToolButton() {
+  const toolbar = document.getElementById('toolbarViewerMiddle');
+  if (!toolbar) return;
+  // pdf.js CursorTool and AnnotationEditorType values.
+  const SELECT = 0;
+  const HAND = 1;
+  const NO_EDITOR = 0;
+
+  const btn = document.createElement('button');
+  btn.id = 'nobloatHandTool';
+  btn.className = 'toolbarButton';
+  btn.type = 'button';
+  btn.title = 'Hand tool: hold the mouse button and drag to move the page (H)';
+  btn.setAttribute('aria-label', 'Hand tool');
+  btn.setAttribute('aria-pressed', 'false');
+  toolbar.append(btn);
+
+  (async () => {
+    const app = window.PDFViewerApplication;
+    await app.initializedPromise;
+    const { eventBus } = app;
+    const use = (tool) => eventBus.dispatch('switchcursortool', { source: btn, tool });
+    btn.addEventListener('click', () => {
+      if (app.pdfViewer.annotationEditorMode > NO_EDITOR) {
+        // pdf.js locks the cursor while an annotation tool is on, so put that
+        // tool away first, as clicking its own button would.
+        eventBus.on('annotationeditormodechanged', () => use(HAND), { once: true });
+        eventBus.dispatch('switchannotationeditormode', { source: btn, mode: NO_EDITOR });
+        return;
+      }
+      use(btn.classList.contains('toggled') ? SELECT : HAND);
+    });
+    eventBus.on('cursortoolchanged', ({ tool }) => {
+      btn.classList.toggle('toggled', tool === HAND);
+      btn.setAttribute('aria-pressed', String(tool === HAND));
     });
   })();
 }
@@ -2401,6 +2448,7 @@ window.addEventListener('DOMContentLoaded', () => {
 
   initPageContextMenu();
   initSignatureStampOption();
+  initHandToolButton();
   initFullScreen();
 
   // Warm start: Rust forwards paths from a second app instance.

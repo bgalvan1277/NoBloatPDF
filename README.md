@@ -19,7 +19,7 @@ small, instant, quiet, and free forever. The longer version is on the
 
 - Opens PDFs instantly, including large, scanned, CJK, and password-protected files
 - Tabs for multiple documents in one window (Ctrl+Tab / Ctrl+W)
-- Full text search, thumbnails, bookmarks, outline, zoom, rotate
+- Full text search, thumbnails, bookmarks, outline, zoom, rotate, and a hand tool (H) to drag a zoomed-in page around
 - Delete, reorder, and export pages from the Pages panel, with undo
 - Combines PDFs and images (PNG, JPEG, TIFF, GIF, BMP, WebP) into one new PDF, in the order you arrange them
   (also from the command line: `no-bloat-pdf --combine out.pdf a.pdf b.png c.tif`)
